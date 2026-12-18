@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/banner.svg" alt="Agent Memory" width="100%">
+
 # 🧠 Agent Memory
 
 ### A private second brain for you — and your AI agents.
