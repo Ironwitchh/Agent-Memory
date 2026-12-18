@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Memory</title>
+<style>
+  :root{--bg:#0b0e12;--card:#141922;--line:#242b37;--txt:#e8ecf3;--mut:#8a93a6;--acc:#10b981}
+  *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+  header{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid var(--line)}
+  .logo{font-weight:800;font-size:21px}.logo b{color:var(--acc)}.hint{font-size:12px;color:var(--mut)}
+  #stats{margin-left:auto}
+  main{max-width:860px;margin:0 auto;padding:16px 20px 60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+  textarea,input{width:100%;background:#0f1218;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+  textarea{min-height:90px;resize:vertical}
+  button{background:#222836;color:var(--txt);border:1px solid var(--line);padding:8px 14px;border-radius:8px;cursor:pointer;font-size:14px}
+  button.p{background:var(--acc);color:#04130d;border:0;font-weight:600}
+  .row{display:flex;gap:8px;align-items:center}.row input{flex:1}
+  nav{display:flex;gap:6px;margin-bottom:12px}nav button.on{border-color:var(--acc);color:#fff}
+  section{display:none}section.on{display:block}
+  .ans{white-space:pre-wrap;line-height:1.55;margin-top:10px}
+  .src{font-size:12px;color:var(--mut);margin-top:8px}.src a{color:var(--acc);cursor:pointer;margin-right:8px}
+  .mem{cursor:pointer}.mem:hover{border-color:var(--acc)}.mem .t{font-weight:600}.mem .x{font-size:13px;color:var(--mut);margin-top:4px;white-space:pre-wrap}
+  .pill{font-size:11px;padding:2px 8px;border-radius:99px;background:#222836;color:var(--mut);margin-left:6px}
+  #drop{border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--mut);cursor:pointer}
+  #drop.over{border-color:var(--acc);color:var(--txt)}
+  dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:14px;width:min(700px,94vw);max-height:85vh}
+  dialog::backdrop{background:#000a}.full{white-space:pre-wrap;max-height:60vh;overflow:auto;font-size:14px;line-height:1.5}
+  label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+  .err{color:#ff8a8a;font-size:13px;margin-top:8px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header><div class="logo">Agent<b>Memory</b></div><span class="hint">your private second brain</span><span class="hint" id="stats"></span></header>
+<main>
+  <nav><button data-s="ask" class="on">🧠 Ask</button><button data-s="add">➕ Remember</button><button data-s="all">📚 Memories</button><button data-s="set">⚙️ Settings</button></nav>
+
+  <section id="ask" class="on">
+    <div class="card"><div class="row"><input id="q" placeholder="What did I decide about the client budget?"><button class="p" id="askgo">Ask</button></div>
+      <div class="ans" id="ans"></div><div class="src" id="src"></div><div class="err" id="askerr"></div></div>
+  </section>
+
+  <section id="add">
+    <div class="card">
+      <label>Title (optional)</label><input id="nt">
+      <label>Note</label><textarea id="nc" placeholder="Anything worth remembering — ideas, decisions, meeting notes, passwords NOT recommended 😉"></textarea>
+      <label>Tags (optional)</label><input id="ng" placeholder="work, client-x">
+      <div style="margin-top:10px"><button class="p" id="save">Remember</button> <span class="hint" id="saved"></span></div>
+    </div>
+    <div class="card"><div id="drop">📄 Drop .txt, .md or .pdf files here — or click to choose<input type="file" id="file" multiple accept=".txt,.md,.pdf,.csv,.json" hidden></div><div class="hint" id="up"></div></div>
+  </section>
+
+  <section id="all">
+    <div class="card"><input id="filter" placeholder="Search memories…"></div><div id="list"></div>
+  </section>
+
+  <section id="set">
+    <div class="card">
+      <p class="hint">Any OpenAI-compatible model works. Default is free local <b>Ollama</b> (http://localhost:11434/v1). Search works even without a model.</p>
+      <label>Base URL</label><input id="sb"><label>Model</label><input id="sm"><label>API key (if needed)</label><input id="sk" type="password">
+      <div style="margin-top:10px"><button class="p" id="ssave">Save</button> <span class="hint" id="sok"></span></div>
+    </div>
+  </section>
+</main>
+<dialog id="dlg"><h3 id="dt"></h3><div class="hint" id="dm"></div><div class="full" id="dc"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="ddel" style="color:#ff8a8a">Forget</button><button onclick="dlg.close()">Close</button></div></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api = async (p, o = {}) => { const r = await fetch('/api' + p, o); if(!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status); return r.json(); };
+const json = (method, body) => ({method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button,section').forEach(e => e.classList.remove('on'));
+  b.classList.add('on'); $(b.dataset.s).classList.add('on');
+  if(b.dataset.s === 'all') list(); if(b.dataset.s === 'set') loadSet();
+});
+const stats = async () => { const s = await api('/stats'); $('stats').textContent = `${s.memories} memories`; };
+
+$('askgo').onclick = async () => {
+  const q = $('q').value.trim(); if(!q) return;
+  $('ans').textContent = 'Thinking…'; $('src').innerHTML = $('askerr').textContent = '';
+  try{ const r = await api('/ask', json('POST', {question:q}));
+    $('ans').textContent = r.answer;
+    $('src').innerHTML = r.sources.length ? 'Sources: ' + r.sources.map(s => `<a onclick="openMem(${s.id})">[${s.n}] ${esc(s.title)}</a>`).join('') : '';
+  }catch(e){ $('ans').textContent = ''; $('askerr').textContent = e.message; }
+};
+$('q').onkeydown = e => { if(e.key === 'Enter') $('askgo').click(); };
+
+$('save').onclick = async () => {
+  if(!$('nc').value.trim()) return;
+  await api('/memories', json('POST', {title:$('nt').value, content:$('nc').value, tags:$('ng').value}));
+  $('nt').value = $('nc').value = $('ng').value = ''; $('saved').textContent = '✓ saved'; setTimeout(() => $('saved').textContent = '', 2000); stats();
+};
+
+async function upload(files){
+  const fd = new FormData(); [...files].forEach(f => fd.append('files', f));
+  $('up').textContent = 'Uploading…';
+  try{ const r = await api('/upload', {method:'POST', body:fd}); $('up').textContent = `✓ remembered ${r.length} file(s): ` + r.map(x => x.name).join(', '); stats(); }
+  catch(e){ $('up').textContent = 'Error: ' + e.message; }
+}
+$('drop').onclick = () => $('file').click(); $('file').onchange = e => upload(e.target.files);
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); upload(e.dataTransfer.files); };
+
+let t; $('filter').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); };
+async function list(){
+  const rows = await api('/memories?q=' + encodeURIComponent($('filter').value));
+  $('list').innerHTML = rows.map(m => `<div class="card mem" onclick="openMem(${m.id})"><div class="t">${m.source === 'file' ? '📄' : '📝'} ${esc(m.title)}${m.tags ? `<span class="pill">${esc(m.tags)}</span>` : ''}</div>
+    <div class="x">${esc(m.content)}${m.content.length >= 300 ? '…' : ''}</div><div class="hint">${new Date(m.created*1000).toLocaleString()}</div></div>`).join('') || '<p class="hint">Nothing here yet.</p>';
+}
+let open = null;
+async function openMem(id){ const m = await api('/memories/' + id); open = id; $('dt').textContent = m.title; $('dm').textContent = new Date(m.created*1000).toLocaleString() + (m.tags ? ' · ' + m.tags : ''); $('dc').textContent = m.content; dlg.showModal(); }
+$('ddel').onclick = async () => { if(confirm('Forget this memory permanently?')){ await api('/memories/' + open, {method:'DELETE'}); dlg.close(); list(); stats(); } };
+
+async function loadSet(){ const s = await api('/settings'); $('sb').value = s.base_url; $('sm').value = s.model; $('sk').value = s.api_key; }
+$('ssave').onclick = async () => { await api('/settings', json('PUT', {base_url:$('sb').value, model:$('sm').value, api_key:$('sk').value})); $('sok').textContent = '✓ saved'; setTimeout(() => $('sok').textContent = '', 2000); };
+stats();
+</script>
+</body>
+</html>
